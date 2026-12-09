@@ -17,7 +17,7 @@ include $(PREBUILT_STATIC_LIBRARY)
 # --- Game native library: libmain.so ---
 include $(CLEAR_VARS)
 LOCAL_MODULE := main
-LOCAL_SRC_FILES := main.c
+LOCAL_SRC_FILES := main.c menu.c songselect.c
 LOCAL_C_INCLUDES := $(LOCAL_PATH)/raylib/include
 LOCAL_CFLAGS := -std=c99 -O2 -Wall -Wextra
 # raylib + NativeActivity glue (module name from NDK is "android_native_app_glue";

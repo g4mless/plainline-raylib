@@ -69,10 +69,13 @@ jobs:
 
       - name: Sync game source into JNI folder
         run: |
-          cp main.c android/app/src/main/jni/main.c
+          cp main.c menu.c menu.h songselect.c songselect.h android/app/src/main/jni/
           if [ -d songs ]; then
             mkdir -p android/app/src/main/assets
             cp -r songs android/app/src/main/assets/
+            # Android assets can't be listed at runtime, so write an index of song folders.
+            (cd songs && for d in */; do [ -f "${d}chart.txt" ] && echo "${d%/}"; done) \
+              > android/app/src/main/assets/songs/index.txt
           fi
 
       - name: Build APK

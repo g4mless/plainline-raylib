@@ -1,10 +1,12 @@
 #include "raylib.h"
+#include "menu.h"
+#include "songselect.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#define DEFAULT_CHART "songs/chart.txt"
+#define SONGS_DIR "songs"
 #define SCREEN_W 1280
 #define SCREEN_H 720
 #define JUDGE_Y (SCREEN_H - 110.0f)
@@ -117,6 +119,7 @@ static void BuildDemoChart(void)
  *   chain <start> <x> <end>
  * Other lines (bpm, beatoffset, title, # comments) are editor metadata. */
 static char songPath[1024];
+static char chartTitle[128];
 
 static int CompareNotes(const void *a, const void *b)
 {
@@ -135,6 +138,7 @@ static int LoadChart(const char *path)
 
     noteCount = 0;
     songPath[0] = '\0';
+    chartTitle[0] = '\0';
     char *line = text;
     while (line && *line) {
         char *end = strchr(line, '\n');
@@ -147,6 +151,7 @@ static int LoadChart(const char *path)
         if (sscanf(line, "tap %lf %f", &a, &x) == 2) AddNote(NOTE_TAP, x, a, 0);
         else if (sscanf(line, "slide %lf %f", &a, &x) == 2) AddNote(NOTE_SLIDE, x, a, 0);
         else if (sscanf(line, "chain %lf %f %lf", &a, &x, &b) == 3) AddNote(NOTE_CHAIN, x, a, b > a ? b : a);
+        else if (strncmp(line, "title ", 6) == 0) snprintf(chartTitle, sizeof chartTitle, "%s", line + 6);
         else if (strncmp(line, "song ", 5) == 0) {
             const char *name = line + 5;
             while (*name == ' ') name++;
@@ -390,9 +395,60 @@ static void StartPlay(void)
 {
     ResetNotes();
     ResetScore();
-    if (hasMusic) { StopMusicStream(music); SeekMusicStream(music, 0.0f); }
+    if (hasMusic) { StopMusicStream(music); music.looping = false; SeekMusicStream(music, 0.0f); }
     musicStarted = 0;
     startTime = GetTime() + leadIn;
+}
+
+/* Loop the middle of the loaded song while browsing the song list. */
+static void StartPreview(void)
+{
+    if (!hasMusic) return;
+    music.looping = true;
+    PlayMusicStream(music);
+    SeekMusicStream(music, GetMusicTimeLength(music) * 0.3f);
+}
+
+static void AddSongFromChart(const char *chartPath)
+{
+    if (!LoadChart(chartPath)) return;
+    char title[128];
+    if (chartTitle[0]) snprintf(title, sizeof title, "%s", chartTitle);
+    else snprintf(title, sizeof title, "%s", GetFileName(GetDirectoryPath(chartPath)));
+    SongSelectAdd(chartPath, title, noteCount, LastNoteTime());
+}
+
+static int ComparePaths(const void *a, const void *b)
+{
+    return strcmp(*(char *const *)a, *(char *const *)b);
+}
+
+/* Songs live in songs/<name>/chart.txt. Android assets can't be listed, so
+ * songs/index.txt (one folder name per line) is used as a fallback. */
+static void ScanSongs(void)
+{
+    SongSelectInit(SCREEN_W, SCREEN_H);
+    if (DirectoryExists(SONGS_DIR)) {
+        FilePathList dirs = LoadDirectoryFiles(SONGS_DIR);
+        qsort(dirs.paths, dirs.count, sizeof(char *), ComparePaths);
+        for (unsigned int i = 0; i < dirs.count; i++) {
+            if (!DirectoryExists(dirs.paths[i])) continue;
+            const char *chart = TextFormat("%s/chart.txt", dirs.paths[i]);
+            if (FileExists(chart)) AddSongFromChart(chart);
+        }
+        UnloadDirectoryFiles(dirs);
+    }
+    if (SongSelectCount() == 0) {
+        char *index = LoadFileText(SONGS_DIR "/index.txt");
+        if (index) {
+            char *line = strtok(index, "\r\n");
+            while (line) {
+                if (line[0]) AddSongFromChart(TextFormat(SONGS_DIR "/%s/chart.txt", line));
+                line = strtok(NULL, "\r\n");
+            }
+            UnloadFileText(index);
+        }
+    }
 }
 
 /* Song clock: GetTime() based for smoothness, gently pulled toward the audio position. */
@@ -425,12 +481,25 @@ int main(int argc, char **argv)
     SetTextureFilter(canvas.texture, TEXTURE_FILTER_BILINEAR);
     SetWindowMinSize(640, 360);
 
-    LoadChartOrDemo(argc > 1 ? argv[1] : DEFAULT_CHART);
-    StartPlay();
-    double lastNoteTime = LastNoteTime();
+    SetExitKey(KEY_NULL);
+    MenuInit(SCREEN_W, SCREEN_H);
+    ScanSongs();
+    double lastNoteTime = 0.0;
     int finished = 0;
+    enum { SCREEN_MENU, SCREEN_SELECT, SCREEN_PLAY } screen = SCREEN_MENU;
+    int previewIndex = -1;
+    int quit = 0;
+    int wasDown = 0;
+    Vector2 lastPointer = { -100000.0f, -100000.0f };
 
-    while (!WindowShouldClose()) {
+    if (argc > 1) {
+        LoadChartOrDemo(argv[1]);
+        lastNoteTime = LastNoteTime();
+        StartPlay();
+        screen = SCREEN_PLAY;
+    }
+
+    while (!quit && !WindowShouldClose()) {
         if (IsFileDropped()) {
             FilePathList dropped = LoadDroppedFiles();
             if (dropped.count > 0) {
@@ -438,48 +507,103 @@ int main(int argc, char **argv)
                 lastNoteTime = LastNoteTime();
                 StartPlay();
                 finished = 0;
+                previewIndex = -1;
+                screen = SCREEN_PLAY;
             }
             UnloadDroppedFiles(dropped);
         }
-        if (IsKeyPressed(KEY_R)) { StartPlay(); finished = 0; }
 
-        double now = SongTime();
         UpdateViewport();
-        PollInput();
 
-        if (!finished) {
-            UpdateNotes(now);
-            if (now > lastNoteTime + 1.5) finished = 1;
-        } else if (touchCount > 0 && touchNew[0] && touchInView[0]) {
-            StartPlay();
-            finished = 0;
-        }
+        if (screen != SCREEN_PLAY) {
+            PollInput();
+            int down = touchCount > 0;
+            Vector2 pointer = down ? touchPos[0] : ToVirtual(GetMousePosition());
+            if (down) lastPointer = pointer;
+            int released = !down && wasDown;
+            if (released) pointer = lastPointer;
+            int pressed = down && touchNew[0];
+            wasDown = down;
 
-        BeginTextureMode(canvas);
-        ClearBackground((Color){ 18, 18, 24, 255 });
+            if (screen == SCREEN_MENU) {
+                MenuAction act = MenuUpdate(pointer, pressed, released);
+                if (act == MENU_ACTION_PLAY) {
+                    screen = SCREEN_SELECT;
+                    previewIndex = -1;
+                } else if (act == MENU_ACTION_QUIT || IsKeyPressed(KEY_ESCAPE)) {
+                    quit = 1;
+                }
+            } else {
+                if (SongSelectCount() > 0 && SongSelectCurrent() != previewIndex) {
+                    previewIndex = SongSelectCurrent();
+                    LoadChartOrDemo(SongSelectPath(previewIndex));
+                    lastNoteTime = LastNoteTime();
+                    StartPreview();
+                }
+                if (hasMusic) UpdateMusicStream(music);
 
-        DrawRectangle(0, (int)JUDGE_Y - 2, SCREEN_W, 4, RAYWHITE);
-        if (!finished) {
-            DrawNotes(now);
-            DrawPopups(now);
-            for (int i = 0; i < touchCount; i++)
-                DrawCircleV(touchPos[i], 20, Fade(WHITE, 0.15f));
-            if (combo >= 2) {
-                const char *c = TextFormat("%d", combo);
-                DrawText(c, SCREEN_W / 2 - MeasureText(c, 48) / 2, 30, 48, Fade(WHITE, 0.8f));
+                SelectAction act = SongSelectUpdate(pointer, pressed, released);
+                if (act == SELECT_ACTION_PLAY) {
+                    StartPlay();
+                    finished = 0;
+                    screen = SCREEN_PLAY;
+                } else if (act == SELECT_ACTION_BACK) {
+                    if (hasMusic) StopMusicStream(music);
+                    screen = SCREEN_MENU;
+                }
             }
+
+            BeginTextureMode(canvas);
+            if (screen == SCREEN_SELECT) SongSelectDraw();
+            else MenuDraw();
+            EndTextureMode();
+        } else if (IsKeyPressed(KEY_ESCAPE) || IsKeyPressed(KEY_BACK)) {
+            if (hasMusic) StopMusicStream(music);
+            screen = SCREEN_SELECT;
+            previewIndex = -1;
+            wasDown = 1; /* ignore a touch that is still held */
         } else {
-            int total = cntPerfect + cntOk + cntMiss;
-            double acc = total ? (cntPerfect + 0.5 * cntOk) * 100.0 / total : 0.0;
-            DrawText("RESULT", SCREEN_W / 2 - MeasureText("RESULT", 60) / 2, 120, 60, RAYWHITE);
-            DrawText(TextFormat("Yay  %d", cntPerfect), 480, 230, 32, GOLD);
-            DrawText(TextFormat("Ok       %d", cntOk), 480, 275, 32, SKYBLUE);
-            DrawText(TextFormat("Miss     %d", cntMiss), 480, 320, 32, RED);
-            DrawText(TextFormat("Max Combo  %d", maxCombo), 480, 380, 32, RAYWHITE);
-            DrawText(TextFormat("Accuracy   %.2f%%", acc), 480, 425, 32, RAYWHITE);
-            DrawText("Tap to play again", SCREEN_W / 2 - MeasureText("Tap to play again", 24) / 2, 520, 24, GRAY);
+            if (IsKeyPressed(KEY_R)) { StartPlay(); finished = 0; }
+
+            double now = SongTime();
+            PollInput();
+
+            if (!finished) {
+                UpdateNotes(now);
+                if (now > lastNoteTime + 1.5) finished = 1;
+            } else if (touchCount > 0 && touchNew[0] && touchInView[0]) {
+                if (hasMusic) StopMusicStream(music);
+                screen = SCREEN_SELECT;
+                previewIndex = -1;
+                wasDown = 1;
+            }
+
+            BeginTextureMode(canvas);
+            ClearBackground((Color){ 18, 18, 24, 255 });
+
+            DrawRectangle(0, (int)JUDGE_Y - 2, SCREEN_W, 4, RAYWHITE);
+            if (!finished) {
+                DrawNotes(now);
+                DrawPopups(now);
+                for (int i = 0; i < touchCount; i++)
+                    DrawCircleV(touchPos[i], 20, Fade(WHITE, 0.15f));
+                if (combo >= 2) {
+                    const char *c = TextFormat("%d", combo);
+                    DrawText(c, SCREEN_W / 2 - MeasureText(c, 48) / 2, 30, 48, Fade(WHITE, 0.8f));
+                }
+            } else {
+                int total = cntPerfect + cntOk + cntMiss;
+                double acc = total ? (cntPerfect + 0.5 * cntOk) * 100.0 / total : 0.0;
+                DrawText("RESULT", SCREEN_W / 2 - MeasureText("RESULT", 60) / 2, 120, 60, RAYWHITE);
+                DrawText(TextFormat("Yay  %d", cntPerfect), 480, 230, 32, GOLD);
+                DrawText(TextFormat("Ok       %d", cntOk), 480, 275, 32, SKYBLUE);
+                DrawText(TextFormat("Miss     %d", cntMiss), 480, 320, 32, RED);
+                DrawText(TextFormat("Max Combo  %d", maxCombo), 480, 380, 32, RAYWHITE);
+                DrawText(TextFormat("Accuracy   %.2f%%", acc), 480, 425, 32, RAYWHITE);
+                DrawText("Tap to continue  -  R to retry", SCREEN_W / 2 - MeasureText("Tap to continue  -  R to retry", 24) / 2, 520, 24, GRAY);
+            }
+            EndTextureMode();
         }
-        EndTextureMode();
 
         BeginDrawing();
         ClearBackground(BLACK);

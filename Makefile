@@ -4,12 +4,12 @@
 CC     = gcc
 CFLAGS = -std=c99 -O2 -Wall -Wextra
 TARGET = game.exe
-SRC    = main.c
+SRC    = main.c menu.c songselect.c
 RAYLIB = -IC:/msys64/ucrt64/include -LC:/msys64/ucrt64/lib -lraylib -lglfw3 -lgdi32
 
 all: $(TARGET)
 
-$(TARGET): $(SRC)
+$(TARGET): $(SRC) menu.h songselect.h
 	$(CC) $(CFLAGS) $(SRC) -o $@ $(RAYLIB)
 
 run: $(TARGET)

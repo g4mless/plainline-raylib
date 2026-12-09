@@ -10,7 +10,7 @@ if errorlevel 1 (
     exit /b 1
 )
 
-gcc -std=c99 -O2 -Wall -Wextra main.c -o game.exe ^
+gcc -std=c99 -O2 -Wall -Wextra main.c menu.c songselect.c -o game.exe ^
     -IC:/msys64/ucrt64/include -LC:/msys64/ucrt64/lib ^
     -lraylib -lglfw3 -lgdi32
 if errorlevel 1 (

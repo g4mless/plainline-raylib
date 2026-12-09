@@ -52,13 +52,15 @@ gcc main.c -o game.exe -IC:/msys64/ucrt64/include -LC:/msys64/ucrt64/lib -lrayli
 
 ## Lagu & chart
 
-Game otomatis memuat `songs/chart.txt` beserta lagu yang disebut di dalamnya
-(ogg / mp3 / wav / flac, path relatif terhadap chart). Cara lain:
+Tiap lagu satu folder: `songs/<nama>/chart.txt` + file lagunya (ogg / mp3 /
+wav / flac, path relatif terhadap chart). Semua folder itu muncul di menu
+**Select Song** (PLAY di main menu). Tap lagu untuk pilih (preview diputar),
+tap lagi atau PLAY untuk main. Langsung main tanpa menu:
 
 - `game.exe path/ke/chart.txt`, atau
 - drag & drop `chart.txt` ke jendela game.
 
-Tombol `R` = restart. Kalau chart tidak ditemukan, game memakai chart demo bawaan (tanpa lagu).
+Saat main: `R` = restart, `ESC` = kembali ke song select.
 
 Format chart (teks, waktu dalam detik lagu, x = 0..1280):
 
