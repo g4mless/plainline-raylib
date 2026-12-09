@@ -23,6 +23,7 @@ LOCAL_CFLAGS := -std=c99 -O2 -Wall -Wextra
 # raylib + NativeActivity glue (module name from NDK is "android_native_app_glue";
 # it also exports -u ANativeActivity_onCreate so the glue object gets linked).
 LOCAL_STATIC_LIBRARIES := raylib android_native_app_glue
+LOCAL_LDFLAGS := -Wl,--wrap=fopen
 LOCAL_LDLIBS := -llog -landroid -lEGL -lGLESv2 -lOpenSLES -lm -ldl
 include $(BUILD_SHARED_LIBRARY)
 
