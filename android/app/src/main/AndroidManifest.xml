@@ -14,7 +14,7 @@
             android:screenOrientation="sensorLandscape"
             android:launchMode="singleTask"
             android:configChanges="orientation|keyboardHidden|screenSize|screenLayout|smallestScreenSize|uiMode"
-            android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
+            android:theme="@style/PlainLineTheme">
 
             <meta-data android:name="android.app.lib_name" android:value="main" />
 
