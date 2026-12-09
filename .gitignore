@@ -1,0 +1,14 @@
+# Windows build output
+game.exe
+*.o
+*.dll
+*.exe
+
+# Android build output (see android/.gitignore)
+android/.gradle/
+android/app/build/
+android/build/
+android/local.properties
+
+# Editors / OS
+Thumbs.db

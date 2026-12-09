@@ -1,0 +1,75 @@
+name: Build Android APK
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    env:
+      NDK_VERSION: "26.1.10909125"
+      ANDROID_API: "34"
+      MIN_SDK: "29"
+      RAYLIB_VERSION: "6.2"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install NDK and platform tools
+        run: |
+          sdkmanager --install \
+            "ndk;${NDK_VERSION}" \
+            "platforms;android-${ANDROID_API}" \
+            "build-tools;${ANDROID_API}.0.0"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Build raylib static library for Android (arm64-v8a)
+        run: |
+          git clone --depth 1 --branch "${RAYLIB_VERSION}" \
+            https://github.com/raysan5/raylib.git "$RUNNER_TEMP/raylib"
+          cd "$RUNNER_TEMP/raylib/src"
+          make \
+            PLATFORM=PLATFORM_ANDROID \
+            ANDROID_ARCH=arm64 \
+            ANDROID_API_VERSION="${MIN_SDK}" \
+            ANDROID_NDK="$ANDROID_SDK_ROOT/ndk/${NDK_VERSION}" \
+            RAYLIB_LIBTYPE=STATIC \
+            RAYLIB_RELEASE_PATH="$RUNNER_TEMP/raylib/src"
+          JNI="$GITHUB_WORKSPACE/android/app/src/main/jni"
+          mkdir -p "$JNI/raylib/lib/arm64-v8a" "$JNI/raylib/include"
+          cp "$RUNNER_TEMP/raylib/src/libraylib.a" "$JNI/raylib/lib/arm64-v8a/"
+          cp "$RUNNER_TEMP/raylib/src/raylib.h" \
+             "$RUNNER_TEMP/raylib/src/raymath.h" \
+             "$RUNNER_TEMP/raylib/src/rlgl.h" \
+             "$JNI/raylib/include/"
+
+      - name: Sync game source into JNI folder
+        run: cp main.c android/app/src/main/jni/main.c
+
+      - name: Build APK
+        run: gradle -p android assembleDebug --no-daemon --stacktrace
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: PlainLine-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
