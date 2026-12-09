@@ -1,7 +1,10 @@
 #include "raylib.h"
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
+#define DEFAULT_CHART "songs/chart.txt"
 #define SCREEN_W 1280
 #define SCREEN_H 720
 #define JUDGE_Y (SCREEN_H - 110.0f)
@@ -11,7 +14,7 @@
 #define SCROLL_SPEED 700.0f
 #define WIN_PERFECT 0.050
 #define WIN_OK 0.120
-#define MAX_NOTES 256
+#define MAX_NOTES 4096
 #define MAX_TOUCH 10
 #define MAX_POPUPS 32
 
@@ -72,6 +75,8 @@ static int combo, maxCombo, cntPerfect, cntOk, cntMiss;
 static void AddNote(NoteType type, float x, double t, double endT)
 {
     if (noteCount >= MAX_NOTES) return;
+    /* Keep the whole bar on screen. */
+    x = fminf(fmaxf(x, NOTE_W * 0.5f), SCREEN_W - NOTE_W * 0.5f);
     notes[noteCount++] = (Note){ type, x, t, endT, JUDGE_NONE, JUDGE_NONE, CHAIN_WAITING_START };
 }
 
@@ -102,6 +107,75 @@ static void BuildDemoChart(void)
             break;
         }
         t += 4 * beat;
+    }
+}
+
+/* Chart format (text, one entry per line, times in song seconds, x in 0..1280):
+ *   song <audio file, relative to the chart>
+ *   tap <time> <x>
+ *   slide <time> <x>
+ *   chain <start> <x> <end>
+ * Other lines (bpm, beatoffset, title, # comments) are editor metadata. */
+static char songPath[1024];
+
+static int CompareNotes(const void *a, const void *b)
+{
+    double ta = ((const Note *)a)->time, tb = ((const Note *)b)->time;
+    return (ta > tb) - (ta < tb);
+}
+
+static int LoadChart(const char *path)
+{
+    char *text = LoadFileText(path);
+    if (!text) return 0;
+
+    char dir[512];
+    snprintf(dir, sizeof dir, "%s", GetDirectoryPath(path));
+    int noDir = dir[0] == '\0' || strcmp(dir, ".") == 0 || strcmp(dir, "./") == 0;
+
+    noteCount = 0;
+    songPath[0] = '\0';
+    char *line = text;
+    while (line && *line) {
+        char *end = strchr(line, '\n');
+        if (end) *end = '\0';
+        size_t len = strlen(line);
+        while (len > 0 && (line[len - 1] == '\r' || line[len - 1] == ' ' || line[len - 1] == '\t')) line[--len] = '\0';
+
+        double a, b;
+        float x;
+        if (sscanf(line, "tap %lf %f", &a, &x) == 2) AddNote(NOTE_TAP, x, a, 0);
+        else if (sscanf(line, "slide %lf %f", &a, &x) == 2) AddNote(NOTE_SLIDE, x, a, 0);
+        else if (sscanf(line, "chain %lf %f %lf", &a, &x, &b) == 3) AddNote(NOTE_CHAIN, x, a, b > a ? b : a);
+        else if (strncmp(line, "song ", 5) == 0) {
+            const char *name = line + 5;
+            while (*name == ' ') name++;
+            if (noDir) snprintf(songPath, sizeof songPath, "%s", name);
+            else snprintf(songPath, sizeof songPath, "%s/%s", dir, name);
+        }
+        line = end ? end + 1 : NULL;
+    }
+    UnloadFileText(text);
+    qsort(notes, (size_t)noteCount, sizeof(Note), CompareNotes);
+    return noteCount > 0;
+}
+
+static double LastNoteTime(void)
+{
+    double last = 0.0;
+    for (int i = 0; i < noteCount; i++) {
+        double t = notes[i].type == NOTE_CHAIN ? notes[i].endTime : notes[i].time;
+        if (t > last) last = t;
+    }
+    return last;
+}
+
+static void ResetNotes(void)
+{
+    for (int i = 0; i < noteCount; i++) {
+        notes[i].judge = JUDGE_NONE;
+        notes[i].endJudge = JUDGE_NONE;
+        notes[i].chain = CHAIN_WAITING_START;
     }
 }
 
@@ -291,36 +365,93 @@ static void DrawPopups(double now)
     }
 }
 
-int main(void)
+/* --- Song playback --- */
+static Music music;
+static int hasMusic, musicStarted;
+static double startTime;
+static const double leadIn = 2.0;
+
+static void LoadSong(void)
+{
+    if (hasMusic) { StopMusicStream(music); UnloadMusicStream(music); hasMusic = 0; }
+    if (songPath[0] == '\0') return;
+    music = LoadMusicStream(songPath);
+    hasMusic = IsMusicValid(music);
+    if (hasMusic) music.looping = false;
+}
+
+static void LoadChartOrDemo(const char *path)
+{
+    if (!LoadChart(path)) { BuildDemoChart(); songPath[0] = '\0'; }
+    LoadSong();
+}
+
+static void StartPlay(void)
+{
+    ResetNotes();
+    ResetScore();
+    if (hasMusic) { StopMusicStream(music); SeekMusicStream(music, 0.0f); }
+    musicStarted = 0;
+    startTime = GetTime() + leadIn;
+}
+
+/* Song clock: GetTime() based for smoothness, gently pulled toward the audio position. */
+static double SongTime(void)
+{
+    double now = GetTime() - startTime;
+    if (!hasMusic) return now;
+    UpdateMusicStream(music);
+    if (!musicStarted) {
+        if (now >= 0.0) { PlayMusicStream(music); musicStarted = 1; }
+        return now;
+    }
+    if (IsMusicStreamPlaying(music)) {
+        double drift = (double)GetMusicTimePlayed(music) - now;
+        if (fabs(drift) > 0.25) startTime -= drift;
+        else startTime -= drift * 0.02;
+        now = GetTime() - startTime;
+    }
+    return now;
+}
+
+int main(int argc, char **argv)
 {
     SetConfigFlags(FLAG_MSAA_4X_HINT | FLAG_VSYNC_HINT | FLAG_WINDOW_RESIZABLE);
     InitWindow(SCREEN_W, SCREEN_H, "plainline");
+    InitAudioDevice();
     SetTargetFPS(120);
 
     canvas = LoadRenderTexture(SCREEN_W, SCREEN_H);
     SetTextureFilter(canvas.texture, TEXTURE_FILTER_BILINEAR);
     SetWindowMinSize(640, 360);
 
-    BuildDemoChart();
-    ResetScore();
-    const double leadIn = 2.0;
-    double startTime = GetTime() + leadIn;
-    double lastNoteTime = notes[noteCount - 1].endTime > notes[noteCount - 1].time
-                        ? notes[noteCount - 1].endTime : notes[noteCount - 1].time;
+    LoadChartOrDemo(argc > 1 ? argv[1] : DEFAULT_CHART);
+    StartPlay();
+    double lastNoteTime = LastNoteTime();
     int finished = 0;
 
     while (!WindowShouldClose()) {
-        double now = GetTime() - startTime;
+        if (IsFileDropped()) {
+            FilePathList dropped = LoadDroppedFiles();
+            if (dropped.count > 0) {
+                LoadChartOrDemo(dropped.paths[0]);
+                lastNoteTime = LastNoteTime();
+                StartPlay();
+                finished = 0;
+            }
+            UnloadDroppedFiles(dropped);
+        }
+        if (IsKeyPressed(KEY_R)) { StartPlay(); finished = 0; }
+
+        double now = SongTime();
         UpdateViewport();
         PollInput();
 
         if (!finished) {
             UpdateNotes(now);
-            if (now > lastNoteTime + 1.0) finished = 1;
+            if (now > lastNoteTime + 1.5) finished = 1;
         } else if (touchCount > 0 && touchNew[0] && touchInView[0]) {
-            BuildDemoChart();
-            ResetScore();
-            startTime = GetTime() + leadIn;
+            StartPlay();
             finished = 0;
         }
 
@@ -360,7 +491,9 @@ int main(void)
         EndDrawing();
     }
 
+    if (hasMusic) UnloadMusicStream(music);
     UnloadRenderTexture(canvas);
+    CloseAudioDevice();
     CloseWindow();
     return 0;
 }

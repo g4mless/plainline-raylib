@@ -68,7 +68,12 @@ jobs:
              "$JNI/raylib/include/"
 
       - name: Sync game source into JNI folder
-        run: cp main.c android/app/src/main/jni/main.c
+        run: |
+          cp main.c android/app/src/main/jni/main.c
+          if [ -d songs ]; then
+            mkdir -p android/app/src/main/assets
+            cp -r songs android/app/src/main/assets/
+          fi
 
       - name: Build APK
         run: gradle -p android assembleDebug --no-daemon --stacktrace

@@ -1,0 +1,896 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>plainline chart editor</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root {
+    --bg: #121218; --panel: #1b1b24; --panel2: #23232f; --line: #33334a;
+    --text: #e6e6f0; --dim: #8a8aa0; --tap: #00ffff; --slide: #ff73b2; --chain: #ffeb04;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 13px/1.4 system-ui, "Segoe UI", sans-serif; overflow: hidden; }
+  #app { display: flex; height: 100%; }
+  #side { width: 290px; flex: none; background: var(--panel); border-right: 1px solid var(--line);
+    overflow-y: auto; padding: 10px 12px 20px; }
+  #main { flex: 1; position: relative; min-width: 0; }
+  canvas { display: block; width: 100%; height: 100%; }
+  h1 { font-size: 16px; margin: 2px 0 10px; letter-spacing: .5px; }
+  h2 { font-size: 11px; text-transform: uppercase; color: var(--dim); margin: 16px 0 6px; letter-spacing: 1px; }
+  .row { display: flex; gap: 6px; align-items: center; margin: 4px 0; }
+  .row label { flex: none; width: 82px; color: var(--dim); }
+  .row > input, .row > select { flex: 1; min-width: 0; }
+  input, select, button { font: inherit; color: var(--text); background: var(--panel2);
+    border: 1px solid var(--line); border-radius: 5px; padding: 4px 6px; }
+  input[type=range] { padding: 0; }
+  button { cursor: pointer; }
+  button:hover { border-color: #5a5a7a; }
+  button.on { background: #3a3a55; border-color: #8a8af0; }
+  .btns { display: flex; flex-wrap: wrap; gap: 5px; }
+  .btns button { flex: 1 1 auto; }
+  .tool { display: flex; align-items: center; gap: 6px; justify-content: center; }
+  .sw { width: 14px; height: 5px; border-radius: 2px; display: inline-block; }
+  #status { color: var(--dim); font-size: 12px; margin-top: 8px; min-height: 18px; }
+  .help { color: var(--dim); font-size: 12px; }
+  .help kbd { background: var(--panel2); border: 1px solid var(--line); border-radius: 3px;
+    padding: 0 4px; font: 11px monospace; color: var(--text); }
+  #drop { position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
+    background: rgba(18,18,24,.85); font-size: 20px; border: 3px dashed #8a8af0; pointer-events: none; }
+  #props input { width: 100%; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="side">
+    <h1>plainline · chart editor</h1>
+
+    <h2>File</h2>
+    <div class="btns">
+      <button id="btnOpen" title="Pilih chart.txt dan/atau file lagu (boleh sekaligus)">Open…</button>
+      <button id="btnSave" title="Ctrl+S">Save chart</button>
+      <button id="btnNew">New</button>
+    </div>
+    <input id="fileInput" type="file" multiple accept=".txt,audio/*,.ogg,.mp3,.wav,.flac" class="hidden">
+    <div id="status">Drop lagu (.ogg/.mp3/.wav) dan/atau chart.txt ke sini.</div>
+
+    <h2>Song</h2>
+    <div class="row"><label>Title</label><input id="title"></div>
+    <div class="row"><label>Audio file</label><input id="songName" placeholder="song.ogg"></div>
+    <div class="row"><label>BPM</label><input id="bpm" type="number" step="0.01" min="1"></div>
+    <div class="row"><label>Beat offset</label><input id="offset" type="number" step="0.001" title="Waktu (detik) beat pertama di lagu"></div>
+    <div class="row"><label>Music vol</label><input id="volMusic" type="range" min="0" max="1" step="0.01" value="0.8"></div>
+    <div class="row"><label>Hitsound vol</label><input id="volHit" type="range" min="0" max="1" step="0.01" value="0.5"></div>
+    <div class="row"><label>Speed</label>
+      <select id="rate"><option>0.25</option><option>0.5</option><option>0.75</option><option selected>1</option></select></div>
+
+    <h2>Tool</h2>
+    <div class="btns" id="tools">
+      <button data-tool="select" class="tool">1 Select</button>
+      <button data-tool="tap" class="tool"><span class="sw" style="background:var(--tap)"></span>2 Tap</button>
+      <button data-tool="slide" class="tool"><span class="sw" style="background:var(--slide)"></span>3 Slide</button>
+      <button data-tool="chain" class="tool"><span class="sw" style="background:var(--chain)"></span>4 Chain</button>
+    </div>
+
+    <h2>Grid</h2>
+    <div class="row"><label>Beat snap</label>
+      <select id="snap">
+        <option value="1">1/1</option><option value="2">1/2</option><option value="3">1/3</option>
+        <option value="4" selected>1/4</option><option value="6">1/6</option><option value="8">1/8</option>
+        <option value="12">1/12</option><option value="16">1/16</option><option value="0">off</option>
+      </select></div>
+    <div class="row"><label>X columns</label>
+      <select id="xcols">
+        <option value="0">free</option><option value="8">8</option><option value="12">12</option>
+        <option value="16" selected>16</option><option value="24">24</option><option value="32">32</option>
+      </select></div>
+    <div class="row"><label>Zoom</label><input id="zoom" type="range" min="80" max="1500" step="10" value="350"></div>
+
+    <h2>Selection</h2>
+    <div id="props" class="hidden">
+      <div class="row"><label>Type</label>
+        <select id="pType"><option value="tap">tap</option><option value="slide">slide</option><option value="chain">chain</option></select></div>
+      <div class="row"><label>Time (s)</label><input id="pTime" type="number" step="0.001"></div>
+      <div class="row"><label>X (0–1280)</label><input id="pX" type="number" step="1"></div>
+      <div class="row" id="pEndRow"><label>End (s)</label><input id="pEnd" type="number" step="0.001"></div>
+    </div>
+    <div id="selInfo" class="help">Tidak ada note terpilih.</div>
+    <div class="btns" style="margin-top:6px">
+      <button id="btnMirror" title="M">Mirror</button>
+      <button id="btnDelete" title="Del">Delete</button>
+    </div>
+
+    <h2>Tools</h2>
+    <div class="row"><label>Shift all (ms)</label><input id="shiftMs" type="number" value="10" step="1"><button id="btnShift">Apply</button></div>
+    <div class="help" id="stats"></div>
+
+    <h2>Shortcuts</h2>
+    <div class="help">
+      <kbd>Space</kbd> play/pause · <kbd>Wheel</kbd> scroll · <kbd>Ctrl</kbd>+<kbd>Wheel</kbd> zoom<br>
+      <kbd>1</kbd>–<kbd>4</kbd> tool · <kbd>Right click</kbd> hapus note<br>
+      Klik note = pilih & drag · <kbd>Shift</kbd>+klik = tambah ke seleksi<br>
+      Drag di area kosong (Select) = box select<br>
+      Chain: klik start, tarik ke atas untuk end<br>
+      Tahan <kbd>Alt</kbd> = tanpa snap<br>
+      <kbd>Ctrl</kbd>+<kbd>Z</kbd>/<kbd>Y</kbd> undo/redo · <kbd>Ctrl</kbd>+<kbd>C</kbd>/<kbd>V</kbd> copy/paste di playhead<br>
+      <kbd>Ctrl</kbd>+<kbd>A</kbd> select all · <kbd>M</kbd> mirror · <kbd>Del</kbd> hapus<br>
+      <kbd>↑</kbd>/<kbd>↓</kbd> geser 1 snap · <kbd>PgUp</kbd>/<kbd>PgDn</kbd> 1 bar · <kbd>Home</kbd>/<kbd>End</kbd><br>
+      <kbd>[</kbd>/<kbd>]</kbd> ganti beat snap · <kbd>Ctrl</kbd>+<kbd>S</kbd> save
+    </div>
+  </div>
+  <div id="main">
+    <canvas id="cv"></canvas>
+    <div id="drop">Drop lagu / chart.txt</div>
+  </div>
+</div>
+
+<script>
+"use strict";
+// ---- Game constants (keep in sync with main.c) ----
+const FIELD_W = 1280, NOTE_W = 200, NOTE_H = 14;
+const COLORS = { tap: "#00ffff", slide: "#ff73b2", chain: "#ffeb04" };
+const STORAGE_KEY = "plainline-editor-autosave";
+
+const $ = id => document.getElementById(id);
+const cv = $("cv"), g = cv.getContext("2d");
+
+// ---- State ----
+let notes = [];                       // {type, t, x, e?}
+let meta = { title: "", song: "", bpm: 120, offset: 0 };
+let selected = new Set();
+let tool = "tap", snapDiv = 4, xCols = 16, zoom = 350;
+let pos = 0;                          // playhead (song seconds) at judgement line
+let undoStack = [], redoStack = [];
+let clipboard = [];
+let saveHandle = null;
+
+// ---- Audio ----
+let actx = null, musicGain, hitGain, buffer = null, peaks = null, src = null, clickBuf = null;
+let playing = false, ctxStart = 0, posStart = 0, rate = 1, schedPos = 0;
+const PEAK_RES = 400; // peaks per second
+
+function ensureAudio() {
+  if (actx) return;
+  actx = new AudioContext();
+  musicGain = actx.createGain(); musicGain.connect(actx.destination);
+  hitGain = actx.createGain(); hitGain.connect(actx.destination);
+  musicGain.gain.value = +$("volMusic").value;
+  hitGain.gain.value = +$("volHit").value;
+  const len = Math.floor(actx.sampleRate * 0.04);
+  clickBuf = actx.createBuffer(1, len, actx.sampleRate);
+  const d = clickBuf.getChannelData(0);
+  for (let i = 0; i < len; i++) {
+    const x = i / actx.sampleRate;
+    d[i] = (Math.sin(2 * Math.PI * 1800 * x) * 0.6 + (Math.random() * 2 - 1) * 0.4) * Math.exp(-x * 120);
+  }
+}
+
+async function loadAudioFile(file) {
+  ensureAudio();
+  const data = await file.arrayBuffer();
+  try {
+    buffer = await actx.decodeAudioData(data);
+  } catch (err) {
+    setStatus("Gagal decode audio: " + file.name);
+    return;
+  }
+  meta.song = file.name;
+  $("songName").value = file.name;
+  computePeaks();
+  setStatus(`Lagu dimuat: ${file.name} (${fmtTime(buffer.duration)})`);
+  autosave();
+}
+
+function computePeaks() {
+  const ch = buffer.numberOfChannels, sr = buffer.sampleRate;
+  const n = Math.ceil(buffer.duration * PEAK_RES);
+  const per = sr / PEAK_RES;
+  peaks = new Float32Array(n);
+  const chans = [];
+  for (let c = 0; c < ch; c++) chans.push(buffer.getChannelData(c));
+  for (let i = 0; i < n; i++) {
+    let m = 0;
+    const s0 = Math.floor(i * per), s1 = Math.min(buffer.length, Math.floor((i + 1) * per));
+    for (let c = 0; c < ch; c++) {
+      const d = chans[c];
+      for (let s = s0; s < s1; s += 2) { const v = Math.abs(d[s]); if (v > m) m = v; }
+    }
+    peaks[i] = m;
+  }
+}
+
+function songLength() {
+  let last = 0;
+  for (const n of notes) last = Math.max(last, n.type === "chain" ? n.e : n.t);
+  return buffer ? Math.max(buffer.duration, last + 1) : Math.max(60, last + 4);
+}
+
+function currentPos() {
+  return playing ? posStart + (actx.currentTime - ctxStart) * rate : pos;
+}
+
+function play() {
+  if (playing) return;
+  ensureAudio();
+  actx.resume();
+  if (pos >= songLength() - 0.01) pos = 0;
+  pos = Math.max(0, pos);
+  if (buffer && pos < buffer.duration) {
+    src = actx.createBufferSource();
+    src.buffer = buffer;
+    src.playbackRate.value = rate;
+    src.connect(musicGain);
+    src.start(0, pos);
+  }
+  ctxStart = actx.currentTime + 0.01;
+  posStart = pos;
+  schedPos = pos - 0.0001;
+  playing = true;
+}
+
+function pause() {
+  if (!playing) return;
+  pos = currentPos();
+  if (src) { try { src.stop(); } catch (e) {} src.disconnect(); src = null; }
+  playing = false;
+}
+
+function togglePlay() { playing ? pause() : play(); }
+
+function seek(t) {
+  const was = playing;
+  if (was) pause();
+  pos = Math.max(0, Math.min(songLength(), t));
+  if (was) play();
+}
+
+function scheduleHitsounds() {
+  if (!playing || hitGain.gain.value <= 0) return;
+  const p = currentPos(), until = p + 0.15;
+  for (const n of notes) {
+    for (const t of n.type === "chain" ? [n.t, n.e] : [n.t]) {
+      if (t > schedPos && t <= until) {
+        const s = actx.createBufferSource();
+        s.buffer = clickBuf;
+        s.connect(hitGain);
+        s.start(Math.max(actx.currentTime, ctxStart + (t - posStart) / rate));
+      }
+    }
+  }
+  schedPos = until;
+}
+
+// ---- Chart I/O ----
+function chartText() {
+  const out = ["# plainline chart"];
+  if (meta.title) out.push("title " + meta.title);
+  if (meta.song) out.push("song " + meta.song);
+  out.push("bpm " + meta.bpm, "beatoffset " + meta.offset.toFixed(3), "");
+  for (const n of sortedNotes()) {
+    const x = Math.round(n.x);
+    if (n.type === "chain") out.push(`chain ${n.t.toFixed(3)} ${x} ${n.e.toFixed(3)}`);
+    else out.push(`${n.type} ${n.t.toFixed(3)} ${x}`);
+  }
+  return out.join("\n") + "\n";
+}
+
+function parseChart(text) {
+  const res = { notes: [], meta: { title: "", song: "", bpm: 120, offset: 0 } };
+  for (let line of text.split(/\r?\n/)) {
+    line = line.trim();
+    if (!line || line.startsWith("#")) continue;
+    const sp = line.indexOf(" ");
+    const key = sp < 0 ? line : line.slice(0, sp);
+    const rest = sp < 0 ? "" : line.slice(sp + 1).trim();
+    const nums = rest.split(/\s+/).map(Number);
+    if (key === "tap" || key === "slide") {
+      if (nums.length >= 2 && nums.every(isFinite)) res.notes.push({ type: key, t: nums[0], x: nums[1] });
+    } else if (key === "chain") {
+      if (nums.length >= 3 && nums.every(isFinite)) res.notes.push({ type: "chain", t: nums[0], x: nums[1], e: Math.max(nums[0], nums[2]) });
+    } else if (key === "title") res.meta.title = rest;
+    else if (key === "song") res.meta.song = rest;
+    else if (key === "bpm" && nums[0] > 0) res.meta.bpm = nums[0];
+    else if (key === "beatoffset" && isFinite(nums[0])) res.meta.offset = nums[0];
+  }
+  for (const n of res.notes) n.x = clampX(n.x);
+  return res;
+}
+
+function loadChartText(text, name) {
+  const c = parseChart(text);
+  pushUndo();
+  notes = c.notes; meta = c.meta;
+  selected.clear();
+  syncMetaInputs();
+  autosave();
+  let msg = `Chart dimuat: ${name || "chart"} (${notes.length} notes)`;
+  if (meta.song && !buffer) msg += ` — sekarang load juga "${meta.song}"`;
+  setStatus(msg);
+}
+
+async function handleFiles(files) {
+  const list = [...files];
+  const charts = list.filter(f => /\.txt$/i.test(f.name));
+  const audios = list.filter(f => !/\.txt$/i.test(f.name));
+  for (const f of charts) loadChartText(await f.text(), f.name);
+  for (const f of audios) await loadAudioFile(f);
+}
+
+async function saveChart() {
+  const text = chartText();
+  if (window.showSaveFilePicker) {
+    try {
+      if (!saveHandle) {
+        saveHandle = await showSaveFilePicker({
+          suggestedName: "chart.txt",
+          types: [{ description: "plainline chart", accept: { "text/plain": [".txt"] } }],
+        });
+      }
+      const w = await saveHandle.createWritable();
+      await w.write(text);
+      await w.close();
+      setStatus("Tersimpan: " + saveHandle.name);
+      return;
+    } catch (e) {
+      if (e.name === "AbortError") return;
+      saveHandle = null;
+    }
+  }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
+  a.download = "chart.txt";
+  a.click();
+  URL.revokeObjectURL(a.href);
+  setStatus("chart.txt di-download.");
+}
+
+function autosave() {
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ notes, meta })); } catch (e) {}
+  updateStats();
+}
+
+function restore() {
+  try {
+    const d = JSON.parse(localStorage.getItem(STORAGE_KEY));
+    if (d && Array.isArray(d.notes)) { notes = d.notes; meta = Object.assign(meta, d.meta); }
+  } catch (e) {}
+}
+
+// ---- Undo ----
+function snapshot() { return JSON.stringify({ notes, meta }); }
+function pushUndo() {
+  undoStack.push(snapshot());
+  if (undoStack.length > 300) undoStack.shift();
+  redoStack = [];
+}
+function applySnap(s) {
+  const d = JSON.parse(s);
+  notes = d.notes; meta = d.meta;
+  selected.clear();
+  syncMetaInputs();
+  autosave();
+}
+function undo() { if (undoStack.length) { redoStack.push(snapshot()); applySnap(undoStack.pop()); } }
+function redo() { if (redoStack.length) { undoStack.push(snapshot()); applySnap(redoStack.pop()); } }
+
+// ---- Grid / coordinates ----
+const beatLen = () => 60 / meta.bpm;
+const stepLen = () => snapDiv > 0 ? beatLen() / snapDiv : 0;
+function snapT(t, free) {
+  const s = stepLen();
+  if (free || !s) return Math.round(t * 1000) / 1000;
+  return meta.offset + Math.round((t - meta.offset) / s) * s;
+}
+function clampX(x) { return Math.max(NOTE_W / 2, Math.min(FIELD_W - NOTE_W / 2, x)); }
+function snapX(x, free) {
+  if (!free && xCols > 0) { const w = FIELD_W / xCols; x = Math.round(x / w) * w; }
+  return clampX(Math.round(x));
+}
+
+let W = 0, H = 0, dpr = 1;
+const L = { fieldX: 0, scale: 1, judgeY: 0, ovX: 0, ovW: 34 };
+function layout() {
+  dpr = window.devicePixelRatio || 1;
+  const r = cv.getBoundingClientRect();
+  W = r.width; H = r.height;
+  cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+  L.ovX = W - L.ovW - 10;
+  const avail = L.ovX - 80;
+  L.scale = Math.min(1, avail / FIELD_W);
+  L.fieldX = 40 + (avail - FIELD_W * L.scale) / 2;
+  L.judgeY = H - 110;
+}
+const fx2s = x => L.fieldX + x * L.scale;
+const s2fx = sx => (sx - L.fieldX) / L.scale;
+const t2y = (t, p) => L.judgeY - (t - p) * zoom;
+const y2t = (y, p) => p + (L.judgeY - y) / zoom;
+
+function sortedNotes() { return [...notes].sort((a, b) => a.t - b.t || a.x - b.x); }
+
+// ---- Hit testing ----
+function hitTest(mx, my) {
+  const p = currentPos();
+  const half = NOTE_W / 2 * L.scale + 4;
+  for (let i = notes.length - 1; i >= 0; i--) {
+    const n = notes[i];
+    const sx = fx2s(n.x);
+    if (Math.abs(mx - sx) > half) continue;
+    if (n.type === "chain") {
+      const ye = t2y(n.e, p);
+      if (my >= ye - NOTE_H - 4 && my <= ye + 4) return { note: n, part: "end" };
+    }
+    const y = t2y(n.t, p);
+    if (my >= y - NOTE_H - 4 && my <= y + 4) return { note: n, part: "start" };
+    if (n.type === "chain" && Math.abs(mx - sx) < 8 && my < y && my > t2y(n.e, p)) return { note: n, part: "start" };
+  }
+  return null;
+}
+
+// ---- Mouse interaction ----
+let mouse = { x: -1, y: -1, in: false, alt: false };
+let drag = null;
+
+function mouseField(e) {
+  const r = cv.getBoundingClientRect();
+  return { mx: e.clientX - r.left, my: e.clientY - r.top };
+}
+
+cv.addEventListener("contextmenu", e => e.preventDefault());
+cv.addEventListener("mousedown", e => {
+  const { mx, my } = mouseField(e);
+  const free = e.altKey;
+  if (mx >= L.ovX) { drag = { mode: "overview" }; seekOverview(my); return; }
+  const hit = hitTest(mx, my);
+
+  if (e.button === 2) {
+    if (hit) {
+      pushUndo();
+      const targets = selected.has(hit.note) ? [...selected] : [hit.note];
+      notes = notes.filter(n => !targets.includes(n));
+      targets.forEach(n => selected.delete(n));
+      autosave(); updateProps();
+    }
+    return;
+  }
+  if (e.button !== 0) return;
+
+  const p = currentPos();
+  const t = snapT(y2t(my, p), free), x = snapX(s2fx(mx), free);
+
+  if (hit) {
+    if (e.shiftKey) {
+      selected.has(hit.note) ? selected.delete(hit.note) : selected.add(hit.note);
+      updateProps(); return;
+    }
+    if (!selected.has(hit.note)) { selected.clear(); selected.add(hit.note); }
+    const before = snapshot();
+    if (hit.part === "end") drag = { mode: "chainEnd", note: hit.note, before };
+    else drag = {
+      mode: "move", before, t0: y2t(my, p), x0: s2fx(mx),
+      orig: [...selected].map(n => ({ n, t: n.t, x: n.x, e: n.e })),
+    };
+    updateProps(); return;
+  }
+
+  if (tool === "select") {
+    if (!e.shiftKey) selected.clear();
+    drag = { mode: "box", x0: mx, y0: my, t0: y2t(my, p), base: new Set(selected) };
+    updateProps(); return;
+  }
+
+  if (t < 0) return;
+  if (notes.some(n => n.type === tool && Math.abs(n.t - t) < 0.001 && Math.abs(n.x - x) < 1)) return;
+  pushUndo();
+  const n = { type: tool, t, x };
+  if (tool === "chain") { n.e = t; drag = { mode: "newChain", note: n }; }
+  notes.push(n);
+  selected.clear(); selected.add(n);
+  autosave(); updateProps();
+});
+
+window.addEventListener("mousemove", e => {
+  const { mx, my } = mouseField(e);
+  mouse.x = mx; mouse.y = my; mouse.alt = e.altKey;
+  mouse.in = mx >= 0 && my >= 0 && mx < W && my < H;
+  if (!drag) return;
+  const p = currentPos(), free = e.altKey;
+  if (drag.mode === "overview") seekOverview(my);
+  else if (drag.mode === "move") {
+    const tNow = y2t(my, p);
+    let dt = snapT(tNow, free) - snapT(drag.t0, free);
+    let dx = s2fx(mx) - drag.x0;
+    if (!free && xCols > 0) { const w = FIELD_W / xCols; dx = Math.round(dx / w) * w; }
+    const minT = Math.min(...drag.orig.map(o => o.t));
+    if (minT + dt < 0) dt = -minT;
+    for (const o of drag.orig) {
+      o.n.t = o.t + dt;
+      o.n.x = clampX(Math.round(o.x + dx));
+      if (o.n.type === "chain") o.n.e = o.e + dt;
+    }
+    updateProps();
+  } else if (drag.mode === "chainEnd" || drag.mode === "newChain") {
+    drag.note.e = Math.max(drag.note.t, snapT(y2t(my, p), free));
+    updateProps();
+  } else if (drag.mode === "box") {
+    drag.x1 = mx; drag.y1 = my;
+    const t1 = y2t(my, p);
+    const ta = Math.min(drag.t0, t1), tb = Math.max(drag.t0, t1);
+    const xa = s2fx(Math.min(drag.x0, mx)), xb = s2fx(Math.max(drag.x0, mx));
+    selected = new Set(drag.base);
+    for (const n of notes) {
+      const tEnd = n.type === "chain" ? n.e : n.t;
+      if (tEnd >= ta && n.t <= tb && n.x + NOTE_W / 2 >= xa && n.x - NOTE_W / 2 <= xb) selected.add(n);
+    }
+    updateProps();
+  }
+});
+
+window.addEventListener("mouseup", () => {
+  if (!drag) return;
+  if (drag.mode === "newChain") {
+    const n = drag.note;
+    if (n.e - n.t < 0.001) n.e = n.t + beatLen();
+  }
+  if (drag.before && drag.before !== snapshot()) { undoStack.push(drag.before); redoStack = []; }
+  if (drag.mode !== "overview" && drag.mode !== "box") autosave();
+  drag = null;
+  updateProps();
+});
+
+cv.addEventListener("wheel", e => {
+  e.preventDefault();
+  if (e.ctrlKey) {
+    zoom = Math.max(80, Math.min(1500, zoom * (e.deltaY < 0 ? 1.15 : 1 / 1.15)));
+    $("zoom").value = zoom;
+    return;
+  }
+  const s = stepLen() || beatLen() / 4;
+  const dir = e.deltaY < 0 ? 1 : -1;
+  const cur = currentPos();
+  const target = stepLen() ? snapT(cur, false) + dir * s : cur + dir * s;
+  seek(target);
+}, { passive: false });
+
+function seekOverview(my) {
+  const top = 20, h = H - 40;
+  seek(((top + h - my) / h) * songLength());
+}
+
+// ---- Keyboard ----
+window.addEventListener("keydown", e => {
+  if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") {
+    if (e.key === "Escape") e.target.blur();
+    return;
+  }
+  const k = e.key.toLowerCase();
+  const ctrl = e.ctrlKey || e.metaKey;
+  if (k === " ") { e.preventDefault(); togglePlay(); }
+  else if (ctrl && k === "z" && !e.shiftKey) { e.preventDefault(); undo(); }
+  else if (ctrl && (k === "y" || (k === "z" && e.shiftKey))) { e.preventDefault(); redo(); }
+  else if (ctrl && k === "s") { e.preventDefault(); saveChart(); }
+  else if (ctrl && k === "a") { e.preventDefault(); selected = new Set(notes); updateProps(); }
+  else if (ctrl && k === "c") copySel();
+  else if (ctrl && k === "v") pasteAt(currentPos());
+  else if (ctrl && k === "x") { copySel(); deleteSel(); }
+  else if (ctrl) return;
+  else if (k === "1") setTool("select");
+  else if (k === "2") setTool("tap");
+  else if (k === "3") setTool("slide");
+  else if (k === "4") setTool("chain");
+  else if (k === "delete" || k === "backspace") deleteSel();
+  else if (k === "m") mirrorSel();
+  else if (k === "escape") { selected.clear(); updateProps(); }
+  else if (k === "arrowup" || k === "arrowdown") {
+    e.preventDefault();
+    const s = stepLen() || beatLen() / 4, d = k === "arrowup" ? 1 : -1;
+    seek(stepLen() ? snapT(currentPos(), false) + d * s : currentPos() + d * s);
+  }
+  else if (k === "pageup" || k === "pagedown") {
+    e.preventDefault();
+    seek(currentPos() + (k === "pageup" ? 4 : -4) * beatLen());
+  }
+  else if (k === "home") seek(0);
+  else if (k === "end") seek(songLength());
+  else if (k === "[" || k === "]") {
+    const opts = [...$("snap").options].map(o => +o.value).filter(v => v > 0);
+    let i = opts.indexOf(snapDiv);
+    i = Math.max(0, Math.min(opts.length - 1, (i < 0 ? 3 : i) + (k === "]" ? 1 : -1)));
+    snapDiv = opts[i]; $("snap").value = snapDiv;
+  }
+  else if (k === "=" || k === "+") { zoom = Math.min(1500, zoom * 1.2); $("zoom").value = zoom; }
+  else if (k === "-") { zoom = Math.max(80, zoom / 1.2); $("zoom").value = zoom; }
+});
+
+function copySel() {
+  if (!selected.size) return;
+  const sel = [...selected];
+  const t0 = Math.min(...sel.map(n => n.t));
+  clipboard = sel.map(n => ({ ...n, t: n.t - t0, e: n.e !== undefined ? n.e - t0 : undefined }));
+  setStatus(`${clipboard.length} note di-copy.`);
+}
+function pasteAt(t) {
+  if (!clipboard.length) return;
+  pushUndo();
+  const base = snapT(t, false);
+  selected.clear();
+  for (const c of clipboard) {
+    const n = { type: c.type, t: c.t + base, x: c.x };
+    if (c.type === "chain") n.e = c.e + base;
+    notes.push(n); selected.add(n);
+  }
+  autosave(); updateProps();
+}
+function deleteSel() {
+  if (!selected.size) return;
+  pushUndo();
+  notes = notes.filter(n => !selected.has(n));
+  selected.clear();
+  autosave(); updateProps();
+}
+function mirrorSel() {
+  if (!selected.size) return;
+  pushUndo();
+  for (const n of selected) n.x = clampX(FIELD_W - n.x);
+  autosave(); updateProps();
+}
+
+// ---- UI wiring ----
+function setStatus(s) { $("status").textContent = s; }
+function setTool(t) {
+  tool = t;
+  for (const b of document.querySelectorAll("#tools button")) b.classList.toggle("on", b.dataset.tool === t);
+}
+function syncMetaInputs() {
+  $("title").value = meta.title;
+  $("songName").value = meta.song;
+  $("bpm").value = meta.bpm;
+  $("offset").value = meta.offset;
+}
+function updateProps() {
+  const one = selected.size === 1 ? [...selected][0] : null;
+  $("props").classList.toggle("hidden", !one);
+  $("selInfo").textContent = selected.size === 0 ? "Tidak ada note terpilih." :
+    selected.size > 1 ? `${selected.size} note terpilih.` : "";
+  if (one && document.activeElement?.parentElement?.parentElement !== $("props")) {
+    $("pType").value = one.type;
+    $("pTime").value = one.t.toFixed(3);
+    $("pX").value = Math.round(one.x);
+    $("pEnd").value = one.type === "chain" ? one.e.toFixed(3) : "";
+  }
+  $("pEndRow").classList.toggle("hidden", !one || one.type !== "chain");
+}
+function updateStats() {
+  const c = { tap: 0, slide: 0, chain: 0 };
+  for (const n of notes) c[n.type]++;
+  $("stats").textContent = `Tap ${c.tap} · Slide ${c.slide} · Chain ${c.chain} · Total judgement ${c.tap + c.slide + c.chain * 2}`;
+}
+function editProp(fn) {
+  const one = selected.size === 1 ? [...selected][0] : null;
+  if (!one) return;
+  pushUndo(); fn(one); autosave(); updateProps();
+}
+
+$("pType").onchange = e => editProp(n => {
+  n.type = e.target.value;
+  if (n.type === "chain") n.e = n.e > n.t ? n.e : n.t + beatLen(); else delete n.e;
+});
+$("pTime").onchange = e => editProp(n => {
+  const v = Math.max(0, +e.target.value || 0);
+  if (n.type === "chain") n.e += v - n.t;
+  n.t = v;
+});
+$("pX").onchange = e => editProp(n => { n.x = clampX(+e.target.value || 0); });
+$("pEnd").onchange = e => editProp(n => { n.e = Math.max(n.t, +e.target.value || 0); });
+
+$("title").onchange = e => { pushUndo(); meta.title = e.target.value.trim(); autosave(); };
+$("songName").onchange = e => { pushUndo(); meta.song = e.target.value.trim(); autosave(); };
+$("bpm").onchange = e => { const v = +e.target.value; if (v > 0) { pushUndo(); meta.bpm = v; autosave(); } else syncMetaInputs(); };
+$("offset").onchange = e => { pushUndo(); meta.offset = +e.target.value || 0; autosave(); };
+$("volMusic").oninput = e => { if (musicGain) musicGain.gain.value = +e.target.value; };
+$("volHit").oninput = e => { if (hitGain) hitGain.gain.value = +e.target.value; };
+$("rate").onchange = e => { const was = playing; pause(); rate = +e.target.value; if (was) play(); };
+$("snap").onchange = e => { snapDiv = +e.target.value; };
+$("xcols").onchange = e => { xCols = +e.target.value; };
+$("zoom").oninput = e => { zoom = +e.target.value; };
+for (const b of document.querySelectorAll("#tools button")) b.onclick = () => setTool(b.dataset.tool);
+$("btnOpen").onclick = () => $("fileInput").click();
+$("fileInput").onchange = e => { handleFiles(e.target.files); e.target.value = ""; };
+$("btnSave").onclick = saveChart;
+$("btnNew").onclick = () => {
+  if (notes.length && !confirm("Buat chart baru? Chart sekarang akan dihapus (bisa di-undo).")) return;
+  pushUndo(); notes = []; selected.clear(); saveHandle = null; autosave(); updateProps();
+};
+$("btnMirror").onclick = mirrorSel;
+$("btnDelete").onclick = deleteSel;
+$("btnShift").onclick = () => {
+  const ms = +$("shiftMs").value || 0;
+  if (!ms) return;
+  const targets = selected.size ? [...selected] : notes;
+  pushUndo();
+  for (const n of targets) { n.t = Math.max(0, n.t + ms / 1000); if (n.type === "chain") n.e = Math.max(n.t, n.e + ms / 1000); }
+  autosave(); updateProps();
+  setStatus(`${targets.length} note digeser ${ms} ms.`);
+};
+
+let dragDepth = 0;
+window.addEventListener("dragenter", e => { e.preventDefault(); dragDepth++; $("drop").style.display = "flex"; });
+window.addEventListener("dragleave", () => { if (--dragDepth <= 0) { dragDepth = 0; $("drop").style.display = "none"; } });
+window.addEventListener("dragover", e => e.preventDefault());
+window.addEventListener("drop", e => {
+  e.preventDefault(); dragDepth = 0; $("drop").style.display = "none";
+  handleFiles(e.dataTransfer.files);
+});
+window.addEventListener("resize", layout);
+
+// ---- Rendering ----
+function fmtTime(t) {
+  const s = Math.max(0, t), m = Math.floor(s / 60);
+  return `${m}:${(s - m * 60).toFixed(3).padStart(6, "0")}`;
+}
+
+function bar(x, y, color, alpha) {
+  const w = NOTE_W * L.scale, h = NOTE_H;
+  g.globalAlpha = alpha;
+  g.fillStyle = color;
+  g.beginPath();
+  g.roundRect(fx2s(x) - w / 2, y - h, w, h, h / 2);
+  g.fill();
+  g.globalAlpha = 1;
+}
+
+function draw() {
+  const p = currentPos();
+  if (playing) {
+    scheduleHitsounds();
+    if (p >= songLength()) { pause(); pos = songLength(); }
+  }
+
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.fillStyle = "#121218";
+  g.fillRect(0, 0, W, H);
+
+  const fL = fx2s(0), fR = fx2s(FIELD_W);
+  g.fillStyle = "#17171f";
+  g.fillRect(fL, 0, fR - fL, H);
+
+  const tTop = y2t(0, p), tBot = y2t(H, p);
+
+  // waveform
+  if (peaks) {
+    g.fillStyle = "rgba(120,120,190,0.22)";
+    const cx = (fL + fR) / 2, maxW = (fR - fL) / 2;
+    for (let y = 0; y < H; y += 2) {
+      const t = y2t(y, p);
+      const i = Math.floor(t * PEAK_RES);
+      if (i < 0 || i >= peaks.length) continue;
+      const j = Math.min(peaks.length, i + Math.max(1, Math.ceil(PEAK_RES * 2 / zoom)));
+      let m = 0;
+      for (let k = i; k < j; k++) if (peaks[k] > m) m = peaks[k];
+      const w = m * maxW;
+      g.fillRect(cx - w, y, w * 2, 2);
+    }
+  }
+
+  // x columns
+  if (xCols > 0) {
+    g.strokeStyle = "rgba(255,255,255,0.05)";
+    g.lineWidth = 1;
+    g.beginPath();
+    for (let c = 0; c <= xCols; c++) { const x = Math.round(fx2s(c * FIELD_W / xCols)) + 0.5; g.moveTo(x, 0); g.lineTo(x, H); }
+    g.stroke();
+  }
+
+  // beat grid
+  const bl = beatLen(), div = snapDiv || 1, st = bl / div;
+  if (st * zoom > 3) {
+    let k = Math.ceil((tBot - meta.offset) / st);
+    const kEnd = Math.floor((tTop - meta.offset) / st);
+    g.font = "11px monospace";
+    g.textBaseline = "middle";
+    for (; k <= kEnd; k++) {
+      const t = meta.offset + k * st, y = Math.round(t2y(t, p)) + 0.5;
+      const isBeat = k % div === 0, isBar = k % (div * 4) === 0;
+      g.strokeStyle = isBar ? "rgba(255,255,255,0.35)" : isBeat ? "rgba(255,255,255,0.16)" : "rgba(140,140,255,0.08)";
+      g.beginPath(); g.moveTo(fL, y); g.lineTo(fR, y); g.stroke();
+      if (isBar) {
+        g.fillStyle = "#8a8aa0";
+        g.textAlign = "right";
+        g.fillText(String(k / (div * 4) + 1), fL - 6, y);
+      }
+    }
+  }
+
+  // song start/end
+  g.fillStyle = "rgba(0,0,0,0.45)";
+  const y0 = t2y(0, p);
+  if (y0 < H) g.fillRect(fL, y0, fR - fL, H - y0);
+  if (buffer) { const ye = t2y(buffer.duration, p); if (ye > 0) g.fillRect(fL, 0, fR - fL, ye); }
+
+  // notes
+  const ordered = sortedNotes().reverse();
+  for (const n of ordered) {
+    const tEnd = n.type === "chain" ? n.e : n.t;
+    if (tEnd < tBot - 0.1 || n.t > tTop + 0.2) continue;
+    const c = COLORS[n.type];
+    const passed = playing && tEnd < p - 0.02;
+    const a = passed ? 0.22 : 1;
+    const ys = t2y(n.t, p);
+    if (n.type === "chain") {
+      const ye = t2y(n.e, p);
+      g.globalAlpha = 0.5 * a;
+      g.fillStyle = c;
+      g.fillRect(fx2s(n.x) - 4, ye, 8, ys - ye);
+      g.globalAlpha = 1;
+      bar(n.x, ye, c, a);
+    }
+    bar(n.x, ys, c, playing && n.t < p - 0.02 ? 0.22 : 1);
+    if (selected.has(n)) {
+      const w = NOTE_W * L.scale;
+      g.strokeStyle = "#fff"; g.lineWidth = 2;
+      const top = n.type === "chain" ? t2y(n.e, p) - NOTE_H : ys - NOTE_H;
+      g.strokeRect(fx2s(n.x) - w / 2 - 4, top - 4, w + 8, ys - top + 8);
+    }
+  }
+
+  // ghost note
+  if (mouse.in && !drag && !playing && tool !== "select" && mouse.x < L.ovX && !hitTest(mouse.x, mouse.y)) {
+    const t = snapT(y2t(mouse.y, p), mouse.alt), x = snapX(s2fx(mouse.x), mouse.alt);
+    if (t >= 0) {
+      bar(x, t2y(t, p), COLORS[tool], 0.35);
+      g.fillStyle = "#cfcfe0"; g.font = "11px monospace"; g.textAlign = "left"; g.textBaseline = "bottom";
+      g.fillText(`${t.toFixed(3)}s  x${x}`, fx2s(x) + NOTE_W * L.scale / 2 + 6, t2y(t, p));
+    }
+  }
+
+  // box select
+  if (drag && drag.mode === "box" && drag.x1 !== undefined) {
+    g.fillStyle = "rgba(138,138,240,0.12)"; g.strokeStyle = "#8a8af0"; g.lineWidth = 1;
+    const x = Math.min(drag.x0, drag.x1), y = Math.min(drag.y0, drag.y1);
+    g.fillRect(x, y, Math.abs(drag.x1 - drag.x0), Math.abs(drag.y1 - drag.y0));
+    g.strokeRect(x + 0.5, y + 0.5, Math.abs(drag.x1 - drag.x0), Math.abs(drag.y1 - drag.y0));
+  }
+
+  // judgement line
+  g.fillStyle = "#f5f5f5";
+  g.fillRect(fL - 20, L.judgeY - 2, fR - fL + 40, 4);
+
+  // HUD
+  const beatNo = (p - meta.offset) / bl;
+  g.fillStyle = "#e6e6f0"; g.font = "bold 18px monospace"; g.textAlign = "left"; g.textBaseline = "top";
+  g.fillText(fmtTime(p), fL, L.judgeY + 16);
+  g.font = "12px monospace"; g.fillStyle = "#8a8aa0";
+  g.fillText(`bar ${Math.floor(beatNo / 4) + 1}  beat ${(((beatNo % 4) + 4) % 4 + 1).toFixed(2)}  ·  ${meta.bpm} BPM  ·  snap 1/${snapDiv || "-"}  ·  ${playing ? "▶ playing" : "❚❚ paused"}${rate !== 1 ? "  ·  " + rate + "x" : ""}`, fL, L.judgeY + 40);
+  if (!buffer) { g.fillStyle = "#ff73b2"; g.fillText("Belum ada lagu — drop file audio ke sini (atau Open…)", fL, L.judgeY + 60); }
+  else { g.fillText(meta.song, fL, L.judgeY + 60); }
+
+  drawOverview(p);
+  requestAnimationFrame(draw);
+}
+
+function drawOverview(p) {
+  const x = L.ovX, w = L.ovW, top = 20, h = H - 40, len = songLength();
+  g.fillStyle = "#1b1b24"; g.fillRect(x, top, w, h);
+  const ty = t => top + h - (t / len) * h;
+  for (const n of notes) {
+    g.fillStyle = COLORS[n.type];
+    g.fillRect(x + 4 + (n.x / FIELD_W) * (w - 8) - 2, ty(n.t), 4, 1.5);
+  }
+  const vt0 = y2t(H, p), vt1 = y2t(0, p);
+  g.fillStyle = "rgba(255,255,255,0.08)";
+  g.fillRect(x, ty(vt1), w, ty(vt0) - ty(vt1));
+  g.fillStyle = "#fff"; g.fillRect(x - 3, ty(p) - 1, w + 6, 2);
+}
+
+// ---- Init ----
+restore();
+syncMetaInputs();
+setTool("tap");
+updateProps();
+updateStats();
+layout();
+requestAnimationFrame(draw);
+</script>
+</body>
+</html>

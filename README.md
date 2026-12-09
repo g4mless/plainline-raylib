@@ -18,7 +18,9 @@ terminal / VSCodium** agar `gcc`, `gdb`, dan `mingw32-make` dikenali.
 ## Struktur proyek
 
 ```
-main.c        kode game (demo bola memantul, klik kiri = tambah bola)
+main.c        kode game
+songs/        chart.txt + file lagu yang dimainkan game
+editor/       chart editor berbasis web (buka editor/index.html di browser)
 Makefile      build via mingw32-make
 build.bat     build + jalankan (double-click)
 libraylib.dll DLL yang dibutuhkan game.exe
@@ -47,6 +49,37 @@ Atau langsung tanpa make:
 ```
 gcc main.c -o game.exe -IC:/msys64/ucrt64/include -LC:/msys64/ucrt64/lib -lraylib -lglfw3 -lgdi32
 ```
+
+## Lagu & chart
+
+Game otomatis memuat `songs/chart.txt` beserta lagu yang disebut di dalamnya
+(ogg / mp3 / wav / flac, path relatif terhadap chart). Cara lain:
+
+- `game.exe path/ke/chart.txt`, atau
+- drag & drop `chart.txt` ke jendela game.
+
+Tombol `R` = restart. Kalau chart tidak ditemukan, game memakai chart demo bawaan (tanpa lagu).
+
+Format chart (teks, waktu dalam detik lagu, x = 0..1280):
+
+```
+song song.ogg
+bpm 120            # hanya dipakai editor (grid)
+beatoffset 0.000   # hanya dipakai editor (waktu beat pertama)
+tap 2.000 360
+slide 2.500 520
+chain 3.000 640 4.000
+```
+
+### Chart editor
+
+Buka `editor/index.html` di Chrome/Edge (tidak perlu server). Drop file lagu
+dan/atau `chart.txt`, set BPM + beat offset, lalu taruh note. **Save chart**
+(Ctrl+S) menyimpan `chart.txt` — taruh di folder yang sama dengan lagunya
+(mis. `songs/`). Daftar shortcut ada di sidebar editor. Editor juga autosave ke
+browser.
+
+Untuk APK Android, isi folder `songs/` otomatis ikut dimasukkan ke assets.
 
 ## Di VSCodium
 
